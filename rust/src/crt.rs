@@ -2,6 +2,8 @@
 
 use std::sync::OnceLock;
 
+use subtle::{Choice, ConditionallySelectable};
+
 use crate::block::Block;
 use crate::crt_tables::{F_ROWS, G_ROWS, N_MULT, W_CRT_ROWS, W_GATE_ROWS, W_TREE_ROWS};
 use crate::params::DELTA_BITS;
@@ -63,9 +65,9 @@ pub fn w_gate() -> &'static RowLift {
 fn row_lift_320(x: Block, rows: &[[u64; 5]]) -> [u64; 5] {
     let mut out = [0u64; 5];
     for (j, r) in rows.iter().enumerate() {
-        let m = 0u64.wrapping_sub(x.bit(j));
+        let c = Choice::from(x.bit(j) as u8);
         for w in 0..5 {
-            out[w] ^= m & r[w];
+            out[w] ^= u64::conditional_select(&0, &r[w], c);
         }
     }
     out

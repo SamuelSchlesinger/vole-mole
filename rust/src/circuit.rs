@@ -24,12 +24,3 @@ pub fn add_output_constraints<Q: Qs>(q: &mut Q, out: &[Q::Bit<OUTPUT_DEGREE>], b
         q.add_constraint::<OUTPUT_DEGREE>(&v);
     }
 }
-
-/// Constant-time equality mask: all ones if a == b.
-#[inline(always)]
-pub fn ct_eq_mask(a: usize, b: usize) -> usize {
-    let x = (a ^ b) as u64;
-    // (x | -x) has its top bit set iff x != 0.
-    let nz = (x | x.wrapping_neg()) >> 63;
-    (nz as usize).wrapping_sub(1)
-}

@@ -8,6 +8,7 @@
 
 use aes::Aes128;
 use aes::cipher::{Array, BlockCipherEncrypt, KeyInit, consts::U16};
+use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
 
 /// Number of variables (preimage length).
 pub const N: usize = 119;
@@ -319,12 +320,6 @@ const R_HI: [u8; 16] = {
     t
 };
 
-/// 0xff if x == 0, else 0x00, in constant time.
-#[inline(always)]
-fn ct_is_zero(x: u8) -> u8 {
-    ((x as u32).wrapping_sub(1) >> 8) as u8
-}
-
 /// Vector operations on 16-byte chunks of GF(256) elements.
 ///
 /// `Acc` accumulates sums of products of chunks with scalars, possibly unreduced.
@@ -369,6 +364,7 @@ trait Backend {
 #[cfg_attr(target_arch = "aarch64", allow(dead_code))]
 mod soft {
     use super::Backend;
+    use subtle::{Choice, ConditionallySelectable};
 
     pub(super) struct Soft;
 
@@ -428,9 +424,9 @@ mod soft {
         fn madd(acc: &mut [u64; 2], a: [u64; 2], c: u8) {
             let mut x = a;
             for i in 0..8 {
-                let m = 0u64.wrapping_sub(((c >> i) & 1) as u64);
-                acc[0] ^= x[0] & m;
-                acc[1] ^= x[1] & m;
+                let bit = Choice::from((c >> i) & 1);
+                acc[0] ^= u64::conditional_select(&0, &x[0], bit);
+                acc[1] ^= u64::conditional_select(&0, &x[1], bit);
                 x = [xtime(x[0]), xtime(x[1])];
             }
         }
@@ -440,7 +436,13 @@ mod soft {
         }
         #[inline(always)]
         fn mul_u8(a: u8, b: u8) -> u8 {
-            super::gf_mul(a, b)
+            let mut r = 0u8;
+            let mut a = a;
+            for i in 0..8 {
+                r ^= u8::conditional_select(&0, &a, Choice::from((b >> i) & 1));
+                a = (a << 1) ^ u8::conditional_select(&0, &0x1b, Choice::from(a >> 7));
+            }
+            r
         }
     }
 }
@@ -854,7 +856,7 @@ fn solve<B: Backend>(l: &[u8; O * M], rhs: &[u8; M]) -> Option<[u8; O]> {
         row[O] = rhs[j];
     }
 
-    let mut ok = 0xffu8;
+    let mut ok = Choice::from(1u8);
     for i in 0..M {
         let t0 = i / 16;
         let mut ai = [B::zero(); 3];
@@ -863,7 +865,8 @@ fn solve<B: Backend>(l: &[u8; O * M], rhs: &[u8; M]) -> Option<[u8; O]> {
         }
         let mut pivot = rows[i][i];
         for j in i + 1..M {
-            let m = ct_is_zero(pivot);
+            let is_zero = pivot.ct_eq(&0u8);
+            let m = u8::conditional_select(&0, &0xff, is_zero);
             pivot ^= m & rows[j][i];
             let mv = B::splat(m);
             for t in t0..3 {
@@ -871,7 +874,7 @@ fn solve<B: Backend>(l: &[u8; O * M], rhs: &[u8; M]) -> Option<[u8; O]> {
                 ai[t] = B::xor(ai[t], B::and(mv, aj));
             }
         }
-        ok &= !ct_is_zero(pivot);
+        ok &= !pivot.ct_eq(&0u8);
         let inv = B::sc(gf_inv::<B>(pivot));
         for t in t0..3 {
             ai[t] = B::mul(ai[t], inv);
@@ -907,7 +910,7 @@ fn solve<B: Backend>(l: &[u8; O * M], rhs: &[u8; M]) -> Option<[u8; O]> {
         }
     }
 
-    if ok == 0xff {
+    if bool::from(ok) {
         Some(x[..O].try_into().unwrap())
     } else {
         None

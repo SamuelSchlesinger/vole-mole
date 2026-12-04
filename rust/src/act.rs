@@ -1,5 +1,7 @@
 //! VOLE-ACT: anonymous credit tokens.
 
+use subtle::ConstantTimeEq;
+
 use crate::block::Block;
 use crate::circuit::{add_bit_constraints, add_output_constraints, make_dst};
 use crate::hash::Shake128;
@@ -455,7 +457,9 @@ impl Token {
         ctx_iss: &Context,
         seed: &Seed,
     ) -> Result<(PendingSpend, Vec<u8>), Error> {
-        if pk.eval(&self.s) != tag(&commit(&self.nf, ctx_iss, self.t, &self.r), self.x) {
+        if !bool::from(
+            pk.eval(&self.s).ct_eq(&tag(&commit(&self.nf, ctx_iss, self.t, &self.r), self.x)),
+        ) {
             return Err(Error::WrongIssuer);
         }
         let (lo, overflow) = self.t.overflowing_add(self.x);

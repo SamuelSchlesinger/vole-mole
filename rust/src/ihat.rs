@@ -1,7 +1,9 @@
 //! VOLE-IHAT: issuance and redemption of anonymous tokens, bound and unbound.
 
+use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
+
 use crate::block::Block;
-use crate::circuit::{add_bit_constraints, add_output_constraints, ct_eq_mask, make_dst};
+use crate::circuit::{add_bit_constraints, add_output_constraints, make_dst};
 use crate::hash::Shake128;
 use crate::keccak800::{
     self, COMMITTED_STATES_BYTES, InputMap, OUTPUT_DEGREE, STATE_BITS, State, qs_byte, qs_input,
@@ -146,7 +148,8 @@ const SELECTOR_BYTES: usize = MAX_ANCHORS / 8;
 
 fn encode_selector(b: &mut [u8], i: usize) {
     for u in 0..MAX_ANCHORS {
-        b[u / 8] |= (ct_eq_mask(u, i) & (1 << (u % 8))) as u8;
+        let eq = (u as u64).ct_eq(&(i as u64));
+        b[u / 8] |= u8::conditional_select(&0, &(1 << (u % 8)), eq);
     }
 }
 
@@ -480,16 +483,14 @@ impl<'a> AnchorSet<'a> {
 
     /// Index of the Anchor whose public map takes s to t, without branching on the index.
     fn find_issuer(&self, t: &Commitment, s: &Preimage) -> Result<usize, Error> {
-        let mut i = 0usize;
-        let mut found = 0usize;
+        let mut i = 0u64;
+        let mut found = Choice::from(0u8);
         for (u, pk) in self.keys.iter().enumerate() {
-            let tu = pk.eval(s);
-            let diff = t.iter().zip(&tu).fold(0u8, |d, (a, b)| d | (a ^ b));
-            let m = ct_eq_mask(diff as usize, 0);
-            i = (i & !m) | (u & m);
-            found |= m;
+            let eq = t.ct_eq(&pk.eval(s));
+            i.conditional_assign(&(u as u64), eq);
+            found |= eq;
         }
-        if found == 0 { Err(Error::InvalidToken) } else { Ok(i) }
+        if bool::from(found) { Ok(i as usize) } else { Err(Error::InvalidToken) }
     }
 }
 
