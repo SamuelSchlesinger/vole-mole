@@ -1,5 +1,7 @@
 //! GF(2^128) = GF(2)[x] / (x^128 + x^7 + x^2 + x + 1), plus the polynomial hashes built on it.
 
+use subtle::{Choice, ConditionallySelectable};
+
 use crate::block::Block;
 
 const MODULUS: Block = Block::from_u128_const(0x87);
@@ -134,28 +136,14 @@ pub const EMBED_BASIS: [Block; 8] = {
     out
 };
 
-static EMBED8: [Block; 256] = {
-    let mut t = [0u128; 256];
-    let mut b: usize = 1;
-    while b < 256 {
-        let j = b.trailing_zeros() as usize;
-        let basis = if j == 0 { 1 } else { GF8_IN_GF128[j - 1] };
-        t[b] = t[b & (b - 1)] ^ basis;
-        b += 1;
-    }
-    let mut out = [Block::ZERO; 256];
-    let mut i = 0;
-    while i < 256 {
-        out[i] = Block::from_u128_const(t[i]);
-        i += 1;
-    }
-    out
-};
-
 /// Embed a GF(256) element into GF(2^128).
 #[inline(always)]
 pub fn embed8(b: u8) -> Block {
-    EMBED8[b as usize]
+    let mut out = Block::ZERO;
+    for j in 0..8 {
+        out ^= Block::conditional_select(&Block::ZERO, &EMBED_BASIS[j], Choice::from((b >> j) & 1));
+    }
+    out
 }
 
 /// Powers k^1..k^8 of a hash key.
